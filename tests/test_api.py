@@ -258,3 +258,59 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VercelDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.old_env = dict(os.environ)
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.old_env)
+        self.tmp.cleanup()
+
+    def test_vercel_defaults(self):
+        os.environ.pop("DATABASE_PATH", None)
+        os.environ.pop("TRUST_PROXY_HOPS", None)
+        os.environ.pop("AUTO_SEED", None)
+        os.environ["VERCEL"] = "1"
+        cfg = Config.from_env()
+        self.assertEqual(cfg.database_path.parent, Path(tempfile.gettempdir()))
+        self.assertEqual(cfg.trust_proxy_hops, 1)
+        self.assertTrue(cfg.auto_seed)
+        os.environ.pop("VERCEL")
+        local = Config.from_env()
+        self.assertEqual(local.database_path, ROOT / "data" / "mol_hanout.db")
+        self.assertFalse(local.auto_seed)
+
+    def test_auto_seed_only_for_a_new_database(self):
+        db = Path(self.tmp.name) / "fresh.db"
+        app = create_app(make_config(db, auto_seed=True))
+        client = app.test_client()
+        self.assertEqual(len(client.get("/api/customers").get_json()), 4)
+        self.assertEqual(client.get("/api/dashboard").get_json()["today_profit_cents"], 34200)
+        client.post("/api/customers", json={"name": "جديد"})
+        create_app(make_config(db, auto_seed=True))  # second cold start: no re-seed
+        self.assertEqual(len(client.get("/api/customers").get_json()), 5)
+
+    def test_entry_point_imports(self):
+        import importlib
+
+        os.environ["VERCEL"] = "1"
+        os.environ["DATABASE_PATH"] = str(Path(self.tmp.name) / "vercel.db")
+        module = importlib.import_module("api.index")
+        self.assertEqual(module.app.config["APP"].database_path, Path(self.tmp.name) / "vercel.db")
+        self.assertTrue((Path(self.tmp.name) / "vercel.db").exists())
+
+    def test_vercel_json_routes_and_headers(self):
+        import json
+
+        from server.security import CSP
+
+        conf = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+        self.assertEqual(conf["outputDirectory"], "client")
+        self.assertIn({"source": "/api/(.*)", "destination": "/api/index"}, conf["rewrites"])
+        headers = {h["key"]: h["value"] for h in conf["headers"][0]["headers"]}
+        self.assertEqual(headers["Content-Security-Policy"], CSP)
+        self.assertTrue((ROOT / "client" / "index.html").exists())

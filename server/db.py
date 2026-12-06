@@ -6,6 +6,7 @@ or `+` on user data. That is what prevents SQL injection.
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 from pathlib import Path
 
@@ -54,9 +55,16 @@ def _close_db(_exc: BaseException | None) -> None:
 
 
 def init_app(app: Flask) -> None:
-    conn = connect(app.config["APP"].database_path)
+    cfg = app.config["APP"]
+    is_new = not cfg.database_path.exists()
+    conn = connect(cfg.database_path)
     try:
         init_schema(conn)
+        if is_new and cfg.auto_seed:
+            from .seed_data import seed  # local import: seed_data imports this module
+
+            if seed(conn):
+                logging.getLogger("mol_hanout").info("Seeded demo data into %s", cfg.database_path)
     finally:
         conn.close()
     app.teardown_appcontext(_close_db)

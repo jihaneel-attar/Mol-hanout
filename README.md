@@ -20,6 +20,27 @@ Copy-Item .env.example .env      # then edit .env
 
 Tests: `.\.venv\Scripts\python -m unittest discover -s tests -t . -v`
 
+## Deploy on Vercel
+
+Import the GitHub repo in Vercel. No build settings are needed: `vercel.json` sets everything.
+
+- **Frontend:** `client/` is served as static files from Vercel's CDN (`/static/*` is rewritten to it), with the same security headers as Flask.
+- **API:** `/api/*` is rewritten to `api/index.py`, which exposes the Flask app as a Python serverless function. Dependencies come from `requirements.txt`.
+- **Settings:** set environment variables in *Project → Settings → Environment Variables*, for example `SHOP_NAME` and `SUPPLIER_WHATSAPP`. The `.env` file is never uploaded (see `.vercelignore`).
+
+Vercel sets `VERCEL=1`, which switches three defaults:
+
+| Setting | Local | On Vercel |
+|---|---|---|
+| `DATABASE_PATH` | `data/mol_hanout.db` | `/tmp/mol_hanout.db` (the only writable place) |
+| `AUTO_SEED` | off | on: demo data is loaded when the database file doesn't exist yet |
+| `TRUST_PROXY_HOPS` | 0 | 1, so rate limits use the real client IP from Vercel's edge |
+
+**Limits of this setup, read before using it for real:**
+- **`/tmp` is temporary.** Each serverless instance has its own copy of the database, and it is wiped when the instance is recycled, often within minutes or hours. Changes vanish and different visitors may see different data. This is fine for a demo; for real use, move to a hosted database such as Turso (SQLite-compatible), Neon or Vercel Postgres.
+- **Rate limits are per instance** with `memory://`. For limits shared across instances, set `RATELIMIT_STORAGE_URI` to a Redis URL (for example Upstash).
+- **A Vercel URL is public, and the app has no login** (see "Known gap" below). Anyone with the link can change the data.
+
 ## Screens → routes
 
 | Figma | Route | Notes |
